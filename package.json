@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "clsx": "^2.1.1",
+    "gray-matter": "^4.0.3",
     "next": "15.1.11",
     "react": "^19",
     "react-dom": "^19",

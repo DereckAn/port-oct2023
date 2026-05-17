@@ -1,0 +1,38 @@
+name: Sync to Portfolio
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - ".project-metadata.mdx"
+      - "proj-images/**"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Trigger Portfolio Revalidation
+        env:
+          PORTFOLIO_API_URL: ${{ secrets.PORTFOLIO_API_URL }}
+          PORTFOLIO_API_KEY: ${{ secrets.PORTFOLIO_API_KEY }}
+        run: |
+          curl -X POST "$PORTFOLIO_API_URL/api/revalidate" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $PORTFOLIO_API_KEY" \
+            -d "{
+              \"repository\": {
+                \"owner\": \"${{ github.repository_owner }}\",
+                \"name\": \"${{ github.event.repository.name }}\"
+              }
+            }"
+
+      - name: Create deployment badge
+        if: success()
+        run: |
+          echo "![Synced to Portfolio](https://img.shields.io/badge/portfolio-synced-success)" >> $GITHUB_STEP_SUMMARY
+          echo "Last sync: $(date)" >> $GITHUB_STEP_SUMMARY
