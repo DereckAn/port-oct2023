@@ -1,170 +1,133 @@
-import { ProjectMetadata, RepositoryConfig } from "@/types/project";
 import matter from "gray-matter";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
-const GITHUB_API_BASE = "https://api.github.com";
-const GITHUB_RAW_BASE = "https://raw.githubusercontent.com";
+export const GITHUB_OWNER = "DereckAn";
+export const PROJECTS_TAG = "github-projects";
 
-/**
- * Fetch .project-metadata.mdx from a GitHub repository
- *
- * @param owner - GitHub username/organization
- * @param repo - Repository name
- * @param branch - Branch name (default: "main")
- * @returns ProjectMetadata with parsed frontmatter and markdown content
- */
-export async function fetchProjectMetadata(
-  owner: string,
-  repo: string,
-  branch: string = "main",
-): Promise<ProjectMetadata | null> {
+export interface GitProject {
+  name: string;
+  title: string;
+  category: string;
+  type: "featured" | "small";
+  cover: string | null;
+  href: string;
+}
+
+export interface RepoNode {
+  name: string;
+  url: string;
+  isPrivate: boolean;
+  metadata: { text?: string | null } | null;
+  images: { entries?: { name: string }[] } | null;
+}
+
+// HEAD is the default branch of each repo, whatever its name.
+// ponytail: first 100 public repos by last push, add paging when there are more
+const QUERY = `query($owner: String!) {
+  repositoryOwner(login: $owner) {
+    repositories(first: 100, privacy: PUBLIC, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {
+      nodes {
+        name
+        url
+        isPrivate
+        metadata: object(expression: "HEAD:.project-metadata.mdx") { ... on Blob { text } }
+        images: object(expression: "HEAD:proj-images") { ... on Tree { entries { name } } }
+      }
+    }
+  }
+}`;
+
+const isText = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+/** The cover named in the metadata may not exist, so pick from the real files. */
+function findCover(repo: RepoNode, cover: unknown): string | null {
+  const files = (repo.images?.entries ?? [])
+    .map((entry) => entry.name)
+    .filter((name) => /\.(jpe?g|png|gif|webp|avif|svg)$/i.test(name));
+  const wanted = isText(cover) ? cover.split("/").pop() : undefined;
+  const file =
+    files.find((name) => name === wanted) ??
+    files.find((name) => /^cover\./i.test(name)) ??
+    files[0];
+
+  return file
+    ? `https://raw.githubusercontent.com/${GITHUB_OWNER}/${repo.name}/HEAD/proj-images/${encodeURIComponent(file)}`
+    : null;
+}
+
+/** Returns null for a repo that is private, not initialized or has broken metadata. */
+export function parseProject(repo: RepoNode | null): GitProject | null {
+  if (!repo || repo.isPrivate !== false || !repo.metadata?.text) return null;
+
   try {
-    // Try to fetch .project-metadata.mdx file
-    const url = `${GITHUB_RAW_BASE}/${owner}/${repo}/${branch}/.project-metadata.mdx`;
-
-    const response = await fetch(url, {
-      headers: process.env.GITHUB_TOKEN
-        ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }
-        : {},
-      next: { revalidate: 3600, tags: [`project-${owner}-${repo}`] }, // Cache for 1 hour
+    const { data } = matter(repo.metadata.text, {
+      // gray-matter runs "---js" frontmatter as code by default
+      engines: { javascript: () => ({}) },
     });
+    const { title, category, type, demo, images } = data;
 
-    if (!response.ok) {
-      console.error(
-        `Failed to fetch metadata for ${owner}/${repo}: ${response.status}`,
-      );
+    if (
+      !isText(title) ||
+      !isText(category) ||
+      (type !== "featured" && type !== "small")
+    ) {
+      console.error(`Invalid .project-metadata.mdx in ${repo.name}`);
       return null;
-    }
-
-    const content = await response.text();
-    const { data, content: markdown } = matter(content);
-
-    // Add repository URL if not present
-    if (!data.repository) {
-      data.repository = `https://github.com/${owner}/${repo}`;
-    }
-
-    // Process images to use raw GitHub URLs
-    if (data.images) {
-      if (data.images.cover && !data.images.cover.startsWith("http")) {
-        data.images.cover = `${GITHUB_RAW_BASE}/${owner}/${repo}/${branch}/${data.images.cover}`;
-      }
-      if (data.images.gallery) {
-        data.images.gallery = data.images.gallery.map((img: string) =>
-          img.startsWith("http")
-            ? img
-            : `${GITHUB_RAW_BASE}/${owner}/${repo}/${branch}/${img}`,
-        );
-      }
     }
 
     return {
-      ...data,
-      markdown,
-    } as ProjectMetadata;
+      name: repo.name,
+      title,
+      category,
+      type,
+      cover: findCover(repo, images?.cover),
+      href: isText(demo) && /^https?:\/\//i.test(demo) ? demo : repo.url,
+    };
   } catch (error) {
-    console.error(`Error fetching metadata for ${owner}/${repo}:`, error);
+    console.error(`Broken .project-metadata.mdx in ${repo.name}:`, error);
     return null;
   }
 }
 
-/**
- * Fetch metadata for multiple repositories
- *
- * @param repos - Array of repository configurations
- * @returns Array of ProjectMetadata (filtered for successful fetches)
- */
-export async function fetchMultipleProjects(
-  repos: RepositoryConfig[],
-): Promise<ProjectMetadata[]> {
-  const promises = repos.map(({ owner, repo }) =>
-    fetchProjectMetadata(owner, repo),
-  );
+async function fetchRepos(): Promise<(RepoNode | null)[]> {
+  const response = await fetch("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` },
+    body: JSON.stringify({ query: QUERY, variables: { owner: GITHUB_OWNER } }),
+    signal: AbortSignal.timeout(10_000),
+    next: { revalidate: 3600, tags: [PROJECTS_TAG] },
+  });
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
 
-  const results = await Promise.allSettled(promises);
-
-  return results
-    .filter(
-      (result): result is PromiseFulfilledResult<ProjectMetadata> =>
-        result.status === "fulfilled" && result.value !== null,
-    )
-    .map((result) => result.value);
+  const { data, errors } = await response.json();
+  const nodes = data?.repositoryOwner?.repositories?.nodes;
+  if (!nodes) {
+    throw new Error(`GitHub sent no repos: ${JSON.stringify(errors)}`);
+  }
+  return nodes;
 }
 
-/**
- * Fetch project images from proj-images/ directory
- *
- * @param owner - GitHub username/organization
- * @param repo - Repository name
- * @param branch - Branch name (default: "main")
- * @returns Array of image URLs from proj-images directory
- */
-export async function fetchProjectImages(
-  owner: string,
-  repo: string,
-  branch: string = "main",
-): Promise<string[]> {
-  try {
-    const url = `${GITHUB_API_BASE}/repos/${owner}/${repo}/contents/proj-images?ref=${branch}`;
-
-    const response = await fetch(url, {
-      headers: process.env.GITHUB_TOKEN
-        ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }
-        : {},
-      next: { revalidate: 3600, tags: [`project-${owner}-${repo}`] },
-    });
-
-    if (!response.ok) {
-      console.error(
-        `Failed to fetch images for ${owner}/${repo}: ${response.status}`,
-      );
-      return [];
-    }
-
-    const files = await response.json();
-
-    // Filter for image files and get their raw URLs
-    return files
-      .filter((file: any) => /\.(jpg|jpeg|png|gif|webp|svg)$/i.test(file.name))
-      .map(
-        (file: any) =>
-          `${GITHUB_RAW_BASE}/${owner}/${repo}/${branch}/proj-images/${file.name}`,
-      );
-  } catch (error) {
-    console.error(`Error fetching images for ${owner}/${repo}:`, error);
+/** Every initialized public repo, featured first. */
+export async function getProjects(): Promise<GitProject[]> {
+  if (!process.env.GITHUB_TOKEN) {
+    console.warn("GITHUB_TOKEN is not set, GitHub projects are not shown");
     return [];
   }
-}
 
-/**
- * Fetch README content from a GitHub repository (fallback if no metadata file)
- *
- * @param owner - GitHub username/organization
- * @param repo - Repository name
- * @param branch - Branch name (default: "main")
- * @returns README content as string
- */
-export async function fetchReadme(
-  owner: string,
-  repo: string,
-  branch: string = "main",
-): Promise<string | null> {
   try {
-    const url = `${GITHUB_RAW_BASE}/${owner}/${repo}/${branch}/README.md`;
-
-    const response = await fetch(url, {
-      headers: process.env.GITHUB_TOKEN
-        ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }
-        : {},
-      next: { revalidate: 3600 },
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    return await response.text();
+    const projects = (await fetchRepos())
+      .map(parseProject)
+      .filter((project): project is GitProject => project !== null);
+    return [
+      ...projects.filter((project) => project.type === "featured"),
+      ...projects.filter((project) => project.type === "small"),
+    ];
   } catch (error) {
-    console.error(`Error fetching README for ${owner}/${repo}:`, error);
-    return null;
+    // A failed hourly refresh must throw: Next.js then keeps the last good page.
+    // The build has no last page, so it goes on without the GitHub projects.
+    if (process.env.NEXT_PHASE !== PHASE_PRODUCTION_BUILD) throw error;
+    console.error("Could not read the GitHub projects:", error);
+    return [];
   }
 }

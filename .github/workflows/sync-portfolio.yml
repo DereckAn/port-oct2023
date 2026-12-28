@@ -25,9 +25,11 @@ jobs:
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $PORTFOLIO_API_KEY" \
             -d "{
-              \"repository\": {
-                \"owner\": \"${{ github.repository_owner }}\",
-                \"name\": \"${{ github.event.repository.name }}\"
+              \"metadata\": {
+                \"repository\": {
+                  \"owner\": \"${{ github.repository_owner }}\",
+                  \"name\": \"${{ github.event.repository.name }}\"
+                }
               }
             }"
       

@@ -1,106 +1,73 @@
-import { RevalidatePayload } from "@/types/project";
-import { revalidatePath, revalidateTag } from "next/cache";
-import { NextRequest, NextResponse } from "next/server";
+import { GITHUB_OWNER, PROJECTS_TAG } from "@/libs/github-fetcher";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { revalidateTag } from "next/cache";
+import { after, NextRequest, NextResponse } from "next/server";
+
+const fail = (status: number, error: string) =>
+  NextResponse.json({ error }, { status });
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest();
 
 /**
- * API Route: /api/revalidate
+ * POST /api/revalidate
  *
- * Receives webhooks from GitHub Actions to trigger on-demand ISR revalidation
+ * Called by the sync-portfolio.yml workflow of each project, so /projects
+ * updates right away and not at the next hourly refresh.
  *
- * Expected payload:
- * {
- *   "repository": {
- *     "owner": "username",
- *     "name": "repo-name"
- *   }
- * }
+ * Authorization: Bearer <PORTFOLIO_API_KEY>
+ * { "metadata": { "repository": { "owner": "DereckAn", "name": "repo" } } }
  *
- * Security: Validates API key from Authorization header
+ * The rest of the payload is ignored: the page reads the data from GitHub.
  */
 export async function POST(request: NextRequest) {
-  try {
-    // Validate API key
-    const authHeader = request.headers.get("authorization");
-    const expectedKey = process.env.PORTFOLIO_API_KEY;
+  const expectedKey = process.env.PORTFOLIO_API_KEY;
+  if (!expectedKey) return fail(500, "PORTFOLIO_API_KEY is not set");
 
-    if (!expectedKey) {
-      console.error("PORTFOLIO_API_KEY environment variable not set");
-      return NextResponse.json(
-        { error: "Server configuration error" },
-        { status: 500 },
-      );
-    }
-
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return NextResponse.json(
-        { error: "Missing or invalid authorization header" },
-        { status: 401 },
-      );
-    }
-
-    const providedKey = authHeader.substring(7); // Remove "Bearer " prefix
-
-    if (providedKey !== expectedKey) {
-      return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
-    }
-
-    // Parse payload
-    const payload: RevalidatePayload = await request.json();
-
-    if (!payload.repository?.owner || !payload.repository?.name) {
-      return NextResponse.json(
-        { error: "Invalid payload: missing repository information" },
-        { status: 400 },
-      );
-    }
-
-    const { owner, name } = payload.repository;
-
-    console.log(`Revalidating pages for repository: ${owner}/${name}`);
-
-    // Revalidate relevant paths
-    const pathsToRevalidate = [
-      "/work",
-      "/projects",
-      "/gitprojects",
-      `/work/${name}`,
-      `/projects/${name}`,
-    ];
-
-    // Bust the fetch cache for this specific repo
-    revalidateTag(`project-${owner}-${name}`);
-    console.log(`✓ Revalidated tag: project-${owner}-${name}`);
-
-    // Revalidate all paths
-    for (const path of pathsToRevalidate) {
-      try {
-        revalidatePath(path);
-        console.log(`✓ Revalidated: ${path}`);
-      } catch (error) {
-        console.error(`Failed to revalidate ${path}:`, error);
-      }
-    }
-
-    return NextResponse.json(
-      {
-        success: true,
-        message: `Revalidated pages for ${owner}/${name}`,
-        revalidated: pathsToRevalidate,
-        timestamp: new Date().toISOString(),
-      },
-      { status: 200 },
-    );
-  } catch (error) {
-    console.error("Revalidation error:", error);
-    return NextResponse.json(
-      {
-        error: "Internal server error",
-        details: error instanceof Error ? error.message : "Unknown error",
-      },
-      { status: 500 },
-    );
+  const key = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+  if (!key || !timingSafeEqual(sha256(key), sha256(expectedKey))) {
+    return fail(401, "Missing or invalid API key");
   }
-}
 
-// Prevent caching of this API route
-export const dynamic = "force-dynamic";
+  const payload = await request.json().catch(() => null);
+  const { owner, name } = payload?.metadata?.repository ?? {};
+  if (
+    typeof owner !== "string" ||
+    typeof name !== "string" ||
+    !/^(?!\.{1,2}$)[\w.-]{1,100}$/.test(name)
+  ) {
+    return fail(400, "Missing or invalid metadata.repository");
+  }
+  if (owner.toLowerCase() !== GITHUB_OWNER.toLowerCase()) {
+    return fail(403, "Unknown repository owner");
+  }
+
+  // Also keeps the last good page when GitHub is down.
+  const token = process.env.GITHUB_TOKEN;
+  const repo = await fetch(
+    `https://api.github.com/repos/${GITHUB_OWNER}/${name}`,
+    {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    },
+  )
+    .then(async (response) =>
+      response.ok || response.status === 404
+        ? { isPublic: response.ok && (await response.json()).private === false }
+        : null,
+    )
+    .catch(() => null);
+
+  if (!repo) return fail(502, "Could not check the repository on GitHub");
+  if (!repo.isPublic) return fail(404, "Public repository not found");
+
+  revalidateTag(PROJECTS_TAG);
+  // Build the new page now. Until then there is no page to fall back on if
+  // GitHub goes down.
+  after(() =>
+    fetch(new URL("/projects", request.nextUrl.origin), {
+      cache: "no-store",
+    }).catch((error) => console.error("Could not refresh /projects:", error)),
+  );
+  return NextResponse.json({ success: true, repository: name });
+}

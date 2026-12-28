@@ -1,33 +1,21 @@
+import { GitProject } from "@/libs/github-fetcher";
+import Image from "next/image";
 import Badge from "./badge";
 
-interface CardGitProjectProps {
-  title: string;
-  category: string;
-  imageC: string;
-  href: string;
-  slug: string;
-  type: "featured" | "small";
-}
-
-const CardGitProject = ({
-  title,
-  category,
-  imageC,
-  href,
-  type,
-}: CardGitProjectProps) => {
+const CardGitProject = ({ title, category, type, cover, href }: GitProject) => {
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className="group">
       <div className="relative w-full h-64 mb-4 overflow-hidden rounded-xl bg-gray-800">
-        {imageC ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={imageC}
+        {cover ? (
+          <Image
+            src={cover}
             alt={title}
-            className="w-full h-full object-cover rounded-xl group-hover:opacity-80 group-hover:scale-110 transition-all duration-300 ease-in-out"
+            fill
+            sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
+            className="object-cover rounded-xl group-hover:opacity-80 group-hover:scale-110 transition-all duration-300 ease-in-out"
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-gray-600 text-sm">
+          <div className="w-full h-full flex items-center justify-center text-gray-500 text-sm">
             No image
           </div>
         )}

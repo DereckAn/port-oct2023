@@ -6,12 +6,7 @@ const nextConfig = {
       {
         protocol: "https",
         hostname: "raw.githubusercontent.com",
-        pathname: "/**",
-      },
-      {
-        protocol: "https",
-        hostname: "github.com",
-        pathname: "/**",
+        pathname: "/DereckAn/**",
       },
     ],
   },
