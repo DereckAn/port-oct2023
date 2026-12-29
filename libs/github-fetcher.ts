@@ -96,7 +96,7 @@ export function parseSections(markdown: string): Section[] {
     .filter((section) => section.body !== "");
 }
 
-/** Returns null for a repo that is private, not initialized or has broken metadata. */
+/** Returns null for a repo that is private, not initialized, left out or has broken metadata. */
 export function parseProject(repo: RepoNode | null): GitProject | null {
   if (!repo || repo.isPrivate !== false || !repo.metadata?.text) return null;
 
@@ -106,6 +106,7 @@ export function parseProject(repo: RepoNode | null): GitProject | null {
       engines: { javascript: () => ({}) },
     });
     const { title, category, type, demo, images, technologies } = data;
+    if (data.portfolio === false) return null;
 
     if (
       !isText(title) ||

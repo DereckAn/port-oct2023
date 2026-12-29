@@ -10,6 +10,7 @@
 
 - Siempre se lee la rama por defecto de cada repo.
 - Los repos privados nunca se muestran, aunque el token pueda verlos.
+- Un repo con `portfolio: false` en su metadata no se muestra.
 - Un repo con metadatos rotos se salta y queda un aviso en los logs.
 - Si GitHub no responde, se queda la última página buena. Si falla durante el build, la página sale sin los proyectos de GitHub y lo intenta de nuevo a los 5 minutos.
 - Un repo borrado o que pasa a privado sigue en la página hasta la siguiente sincronización o despliegue.

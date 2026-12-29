@@ -32,6 +32,11 @@ test("never returns a private repo", () => {
   assert.equal(parseProject({ ...repo(valid), isPrivate: true }), null);
 });
 
+test("skips a project that asks to be left out", () => {
+  assert.equal(parseProject(repo(`${valid}\nportfolio: false`)), null);
+  assert.notEqual(parseProject(repo(`${valid}\nportfolio: true`)), null);
+});
+
 test("skips missing, invalid and broken metadata", () => {
   assert.equal(parseProject(null), null);
   assert.equal(parseProject({ ...repo(valid), metadata: null }), null);
