@@ -27,7 +27,7 @@ En local van en `.env.local`. En Vercel, después de cambiarlas hay que volver a
 
 Usa [projects-cli](https://github.com/DereckAn/projects-cli) (`bunx da-proj`) o el formulario Initialize de [project-of-projects](https://github.com/DereckAn/project-of-projects). Crean `.project-metadata.mdx`, `proj-images/` y el workflow.
 
-Del metadata, la página necesita `title`, `category` y `type` (`featured` o `small`). La tarjeta abre `demo` si existe, y si no, el repo.
+Del metadata, la página necesita `title`, `category` y `type` (`featured` o `small`). La tarjeta abre `/projects/<repo>`, con el texto del archivo (una parte por cada `##`), `technologies`, `status`, `age`, `timeline`, `industry`, `demo` y las demás imágenes de `proj-images/`. El texto de plantilla sin llenar no se muestra.
 
 La portada sale de `proj-images/`: el archivo de `images.cover`, si no existe `cover.*`, y si no, la primera imagen.
 

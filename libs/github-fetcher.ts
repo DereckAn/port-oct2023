@@ -11,7 +11,17 @@ export interface GitProject {
   category: string;
   type: "featured" | "small";
   cover: string | null;
-  href: string;
+  gallery: string[];
+  technologies: string[];
+  facts: Record<string, string>;
+  sections: Section[];
+  repoUrl: string;
+  demo: string | null;
+}
+
+export interface Section {
+  title: string;
+  body: string; // markdown
 }
 
 export interface RepoNode {
@@ -41,20 +51,49 @@ const QUERY = `query($owner: String!) {
 const isText = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
 
-/** The cover named in the metadata may not exist, so pick from the real files. */
-function findCover(repo: RepoNode, cover: unknown): string | null {
+/** Cover first. The one named in the metadata may not exist, so use the real files. */
+function findImages(repo: RepoNode, cover: unknown): string[] {
   const files = (repo.images?.entries ?? [])
     .map((entry) => entry.name)
     .filter((name) => /\.(jpe?g|png|gif|webp|avif|svg)$/i.test(name));
   const wanted = isText(cover) ? cover.split("/").pop() : undefined;
-  const file =
+  const first =
     files.find((name) => name === wanted) ??
     files.find((name) => /^cover\./i.test(name)) ??
     files[0];
 
-  return file
-    ? `https://raw.githubusercontent.com/${GITHUB_OWNER}/${repo.name}/HEAD/proj-images/${encodeURIComponent(file)}`
-    : null;
+  return [...files]
+    .sort((a, b) => Number(b === first) - Number(a === first))
+    .map(
+      (name) =>
+        `https://raw.githubusercontent.com/${GITHUB_OWNER}/${repo.name}/HEAD/proj-images/${encodeURIComponent(name)}`,
+    );
+}
+
+/** Lines that da-proj writes in a new file, for the owner to fill in. */
+const TEMPLATE_LINE =
+  /^(\[(Add your project|Describe the technical|What did you learn).*\]|- (\[ \] )?(Feature|Improvement) \d+)$/;
+
+/** One section for each "## " heading, without the ones never filled in. */
+export function parseSections(markdown: string): Section[] {
+  return markdown
+    .replace(/\r/g, "")
+    .replace(/^\s*# .*$/m, "")
+    .split(/^(?=## )/m)
+    .map((part) => {
+      const [, title = "Description", body] =
+        part.match(/^(?:## +(.*)\n?)?([\s\S]*)$/) ?? [];
+      return {
+        title,
+        body: (body ?? "")
+          .split("\n")
+          .filter((line) => !TEMPLATE_LINE.test(line.trim()))
+          .join("\n")
+          .replace(/^(\s*- )\[[ x]\] /gm, "$1")
+          .trim(),
+      };
+    })
+    .filter((section) => section.body !== "");
 }
 
 /** Returns null for a repo that is private, not initialized or has broken metadata. */
@@ -62,11 +101,11 @@ export function parseProject(repo: RepoNode | null): GitProject | null {
   if (!repo || repo.isPrivate !== false || !repo.metadata?.text) return null;
 
   try {
-    const { data } = matter(repo.metadata.text, {
+    const { data, content } = matter(repo.metadata.text, {
       // gray-matter runs "---js" frontmatter as code by default
       engines: { javascript: () => ({}) },
     });
-    const { title, category, type, demo, images } = data;
+    const { title, category, type, demo, images, technologies } = data;
 
     if (
       !isText(title) ||
@@ -77,13 +116,30 @@ export function parseProject(repo: RepoNode | null): GitProject | null {
       return null;
     }
 
+    const [cover = null, ...gallery] = findImages(repo, images?.cover);
+    const facts = {
+      Status: isText(data.status) ? data.status.replace("-", " ") : "",
+      Age: data.age,
+      Timeline: data.timeline,
+      Industry: data.industry,
+    };
+
     return {
       name: repo.name,
       title,
       category,
       type,
-      cover: findCover(repo, images?.cover),
-      href: isText(demo) && /^https?:\/\//i.test(demo) ? demo : repo.url,
+      cover,
+      gallery,
+      technologies: Array.isArray(technologies)
+        ? technologies.filter(isText)
+        : [],
+      facts: Object.fromEntries(
+        Object.entries(facts).filter(([, value]) => isText(value)),
+      ),
+      sections: parseSections(content),
+      repoUrl: repo.url,
+      demo: isText(demo) && /^https?:\/\//i.test(demo) ? demo : null,
     };
   } catch (error) {
     console.error(`Broken .project-metadata.mdx in ${repo.name}:`, error);
