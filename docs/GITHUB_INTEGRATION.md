@@ -5,13 +5,14 @@
 ## Cómo funciona
 
 1. La página pide a GitHub, en una sola consulta, los repos públicos con su `.project-metadata.mdx` y los nombres de los archivos en `proj-images/` ([`libs/github-fetcher.ts`](../libs/github-fetcher.ts)).
-2. Se actualiza cada hora. Un proyecto nuevo aparece solo, sin llaves en su repo.
-3. Si el repo tiene los secrets, su workflow llama a `/api/revalidate` y el cambio se ve al momento.
+2. Los datos se guardan. Solo se vuelven a leer cuando un repo se sincroniza o cuando se despliega el sitio.
+3. Para sincronizar, el workflow del repo llama a `/api/revalidate`. Necesita los secrets `PORTFOLIO_API_URL` y `PORTFOLIO_API_KEY`: sin ellos, el proyecto aparece en el siguiente despliegue o cuando se sincronice otro repo.
 
 - Siempre se lee la rama por defecto de cada repo.
 - Los repos privados nunca se muestran, aunque el token pueda verlos.
 - Un repo con metadatos rotos se salta y queda un aviso en los logs.
-- Si GitHub no responde, se queda la última página buena. Si falla durante el build, la página sale sin los proyectos de GitHub hasta la siguiente actualización.
+- Si GitHub no responde, se queda la última página buena. Si falla durante el build, la página sale sin los proyectos de GitHub y lo intenta de nuevo a los 5 minutos.
+- Un repo borrado o que pasa a privado sigue en la página hasta la siguiente sincronización o despliegue.
 
 ## Variables de entorno
 
@@ -47,7 +48,7 @@ El resto de lo que manda el workflow se ignora: los datos se leen de GitHub.
 | 400 | El payload no es JSON o falta `metadata.repository` |
 | 401 | Falta la llave o no es correcta |
 | 403 | El repo no es de DereckAn |
-| 404 | El repo no existe o es privado |
+| 404 | El repo no existe o es privado. `/projects` se actualiza igual, para quitarlo |
 | 500 | `PORTFOLIO_API_KEY` no está configurada en el portafolio |
 | 502 | No se pudo consultar GitHub. Se queda la página anterior |
 

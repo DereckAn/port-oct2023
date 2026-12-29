@@ -1,4 +1,5 @@
 import matter from "gray-matter";
+import { unstable_cache } from "next/cache";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 export const GITHUB_OWNER = "DereckAn";
@@ -90,23 +91,36 @@ export function parseProject(repo: RepoNode | null): GitProject | null {
   }
 }
 
-async function fetchRepos(): Promise<(RepoNode | null)[]> {
-  const response = await fetch("https://api.github.com/graphql", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` },
-    body: JSON.stringify({ query: QUERY, variables: { owner: GITHUB_OWNER } }),
-    signal: AbortSignal.timeout(10_000),
-    next: { revalidate: 3600, tags: [PROJECTS_TAG] },
-  });
-  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+// Kept until a sync clears the tag. Each deploy starts with fresh data.
+const fetchRepos = unstable_cache(
+  async (): Promise<(RepoNode | null)[]> => {
+    const response = await fetch("https://api.github.com/graphql", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` },
+      body: JSON.stringify({
+        query: QUERY,
+        variables: { owner: GITHUB_OWNER },
+      }),
+      signal: AbortSignal.timeout(10_000),
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
 
-  const { data, errors } = await response.json();
-  const nodes = data?.repositoryOwner?.repositories?.nodes;
-  if (!nodes) {
-    throw new Error(`GitHub sent no repos: ${JSON.stringify(errors)}`);
-  }
-  return nodes;
-}
+    const { data, errors } = await response.json();
+    const nodes = data?.repositoryOwner?.repositories?.nodes;
+    if (!nodes) {
+      throw new Error(`GitHub sent no repos: ${JSON.stringify(errors)}`);
+    }
+    return nodes;
+  },
+  [PROJECTS_TAG, process.env.VERCEL_DEPLOYMENT_ID ?? ""],
+  { tags: [PROJECTS_TAG], revalidate: false },
+);
+
+// Used when GitHub fails during a build: makes the page try again in 5 minutes.
+const retrySoon = unstable_cache(async () => [], ["build-without-github"], {
+  revalidate: 300,
+});
 
 /** Every initialized public repo, featured first. */
 export async function getProjects(): Promise<GitProject[]> {
@@ -124,10 +138,10 @@ export async function getProjects(): Promise<GitProject[]> {
       ...projects.filter((project) => project.type === "small"),
     ];
   } catch (error) {
-    // A failed hourly refresh must throw: Next.js then keeps the last good page.
+    // A failed refresh must throw: Next.js then keeps the last good page.
     // The build has no last page, so it goes on without the GitHub projects.
     if (process.env.NEXT_PHASE !== PHASE_PRODUCTION_BUILD) throw error;
     console.error("Could not read the GitHub projects:", error);
-    return [];
+    return retrySoon();
   }
 }
