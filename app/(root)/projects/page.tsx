@@ -4,9 +4,6 @@ import ListBlog from "@/components/ui/list-blog";
 import Title from "@/components/ui/title";
 import { getProjects } from "@/libs/github-fetcher";
 
-// Look for new projects on GitHub every hour
-export const revalidate = 3600;
-
 const BlogPage = async () => {
   const projects = await getProjects();
 

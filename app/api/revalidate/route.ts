@@ -11,8 +11,8 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest();
 /**
  * POST /api/revalidate
  *
- * Called by the sync-portfolio.yml workflow of each project, so /projects
- * updates right away and not at the next hourly refresh.
+ * Called by the sync-portfolio.yml workflow of each project: /projects
+ * only updates here and on a deploy.
  *
  * Authorization: Bearer <PORTFOLIO_API_KEY>
  * { "metadata": { "repository": { "owner": "DereckAn", "name": "repo" } } }
@@ -59,8 +59,8 @@ export async function POST(request: NextRequest) {
     .catch(() => null);
 
   if (!repo) return fail(502, "Could not check the repository on GitHub");
-  if (!repo.isPublic) return fail(404, "Public repository not found");
 
+  // Also for a repo that is gone or now private, so its card goes away.
   revalidateTag(PROJECTS_TAG);
   // Build the new page now. Until then there is no page to fall back on if
   // GitHub goes down.
@@ -69,5 +69,7 @@ export async function POST(request: NextRequest) {
       cache: "no-store",
     }).catch((error) => console.error("Could not refresh /projects:", error)),
   );
+  if (!repo.isPublic) return fail(404, "Public repository not found");
+
   return NextResponse.json({ success: true, repository: name });
 }
