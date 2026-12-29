@@ -1,10 +1,11 @@
 import { GitProject } from "@/libs/github-fetcher";
 import Image from "next/image";
+import Link from "next/link";
 import Badge from "./badge";
 
-const CardGitProject = ({ title, category, type, cover, href }: GitProject) => {
+const CardGitProject = ({ name, title, category, type, cover }: GitProject) => {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="group">
+    <Link href={`/projects/${name}`} className="group">
       <div className="relative w-full h-64 mb-4 overflow-hidden rounded-xl bg-gray-800">
         {cover ? (
           <Image
@@ -24,7 +25,7 @@ const CardGitProject = ({ title, category, type, cover, href }: GitProject) => {
       <h3 className="text-white text-xl mt-1 group-hover:text-primary transition-colors">
         {title}
       </h3>
-    </a>
+    </Link>
   );
 };
 
